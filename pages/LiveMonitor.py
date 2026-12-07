@@ -91,15 +91,25 @@ with col_term:
     for item in reversed(st.session_state.log_console_history):
         raw_esc = html.escape(item["raw_log"])
         if item.get("is_anomaly"):
-            console_lines.append(f"<span style='color:#b91c1c; font-weight:bold;'>[FLAGGED] {raw_esc}</span>")
+            console_lines.append(
+                f"<div style='border-left:3px solid #dc2626; padding:3px 8px; margin-bottom:5px; "
+                f"background:rgba(239,68,68,0.08); font-family:monospace; font-size:0.84rem; font-weight:bold;'>"
+                f"[FLAGGED] {raw_esc}</div>"
+            )
         else:
-            console_lines.append(f"<span style='color:#065f46;'>[NORMAL]  {raw_esc}</span>")
+            console_lines.append(
+                f"<div style='border-left:3px solid #10b981; padding:3px 8px; margin-bottom:5px; "
+                f"font-family:monospace; font-size:0.84rem;'>"
+                f"[NORMAL] {raw_esc}</div>"
+            )
 
-    console_html = "\n".join(console_lines) if console_lines else (
+    console_html = "".join(console_lines) if console_lines else (
+        "<div style='font-family:monospace; font-size:0.85rem;'>"
         "Stream idle. Click 'INITIATE LIVE MONITORING' to start simulated log evaluation..."
+        "</div>"
     )
     st.markdown(
-        f"<div class='cyber-console' style='height: 380px;'><pre style='font-family: monospace; white-space: pre-wrap; margin:0;'>{console_html}</pre></div>",
+        f"<div class='cyber-console' style='height: 380px; overflow-y: auto;'>{console_html}</div>",
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)

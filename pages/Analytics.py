@@ -191,6 +191,7 @@ with col_heat:
     st.subheader("🔥 Activity Heatmap (Hour vs Threat Type)")
 
     pivot_df = df.groupby(["hour", "threat_type"]).size().unstack(fill_value=0)
+    pivot_df.index = [f"{int(h):02d}:00" for h in pivot_df.index]
     fig_heat = px.imshow(
         pivot_df,
         labels=dict(x="Threat Category", y="Hour of Day", color="Occurrences"),
@@ -200,6 +201,7 @@ with col_heat:
     fig_heat.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
+        yaxis=dict(type="category"),
         margin=dict(t=10, b=10, l=10, r=10),
         coloraxis_showscale=True,
     )
