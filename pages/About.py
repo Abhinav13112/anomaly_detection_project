@@ -1,58 +1,97 @@
 import streamlit as st
-from src.authentication import init_auth_state, load_custom_css, render_sidebar
+from src.ui_shell import init_page
 
-# 1. Enforce Authentication
-init_auth_state()
-if not st.session_state.authenticated:
-    st.switch_page("app.py")
-    st.stop()
-
-# 2. Load Custom CSS & Sidebar
-load_custom_css()
-render_sidebar()
-
-# 3. Header
-st.markdown("<h1 class='cyber-title'>ℹ️ ABOUT LOGSENTRIX AI</h1>", unsafe_allow_html=True)
-st.markdown(
-    "<p class='cyber-subtitle'>LogSentrix AI — Transforming System Logs into Actionable Intelligence.</p>",
-    unsafe_allow_html=True,
+# 1. Shared Shell
+init_page(
+    title="About",
+    subtitle="Product overview, seven-stage detection architecture, stack, and prototype limitations.",
 )
 
-# 4. Architecture Details
-st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-st.subheader("🛠️ End-to-End Pipeline Architecture")
+# 2. Product Introduction
+with st.container(border=True):
+    st.markdown("<div class='ls-section-title'>LogSentrix AI — Transforming System Logs into Actionable Intelligence</div>", unsafe_allow_html=True)
+    st.write(
+        "LogSentrix AI is a log monitoring and anomaly investigation platform designed to help technical teams "
+        "ingest multi-format system logs, detect unusual behavior with unsupervised machine learning, connect "
+        "detections to verifiable log evidence, and export compliance-ready reports."
+    )
 
-st.markdown("""
-LogSentrix AI turns raw multi-format system logs into evidence-backed anomaly intelligence through seven integrated stages:
+# 3. Seven-Stage Architecture Flow
+with st.container(border=True):
+    st.markdown("<div class='ls-section-title'>Seven-Stage Pipeline Architecture</div>", unsafe_allow_html=True)
+    stages = [
+        ("1. Ingestion & Validation", "Parses CSV, Apache/Nginx, Syslog, pipe-delimited, and JSON/JSONL logs while surfacing malformed or skipped records."),
+        ("2. Feature Engineering", "Extracts TF-IDF + TruncatedSVD (LSA) text components, HTTP status classes, lexical fault tokens, and structural ratios."),
+        ("3. Anomaly Detection", "Evaluates records with a Scikit-Learn Isolation Forest calibrated to the active Settings sensitivity threshold."),
+        ("4. Evidence Explainability", "Links each alert to decision scores, batch percentile rank, matched tokens, and IP burst counts."),
+        ("5. Incident Correlation", "Groups related anomalies by source IP (15m window) or threat burst (10m window) into event timelines."),
+        ("6. Action Guidance", "Separates observed facts from unconfirmed hypotheses and presents non-destructive next steps."),
+        ("7. Audit Reporting", "Compiles batch-scoped PDF, multi-sheet Excel, CSV, and JSON exports with methodology notes."),
+    ]
+    cols_row1 = st.columns(4)
+    for col, (head, desc) in zip(cols_row1, stages[:4]):
+        with col:
+            st.markdown(
+                f"<div class='ls-subtle-box' style='min-height:115px;'><strong style='font-size:0.84rem; color:#1E40AF;'>{head}</strong><br>"
+                f"<span style='font-size:0.78rem; color:#475569;'>{desc}</span></div>",
+                unsafe_allow_html=True,
+            )
+    cols_row2 = st.columns(3)
+    for col, (head, desc) in zip(cols_row2, stages[4:]):
+        with col:
+            st.markdown(
+                f"<div class='ls-subtle-box' style='min-height:105px;'><strong style='font-size:0.84rem; color:#1E40AF;'>{head}</strong><br>"
+                f"<span style='font-size:0.78rem; color:#475569;'>{desc}</span></div>",
+                unsafe_allow_html=True,
+            )
 
-1. **Multi-Format Log Ingestion & Validation (`src/log_parser.py`, `src/pre.py`)**: Parses `.csv`, Apache/Nginx access logs, Linux syslogs, pipe-delimited event logs, JSON/JSONL, and plaintext logs into a normalized schema while surfacing skipped, missing, or malformed rows.
-2. **Feature Engineering (`src/feature_extractor.py`)**: Combines TF-IDF + TruncatedSVD (LSA) text semantics with HTTP status class indicators, lexical fault/security token density, structural character ratios, and normalized time-of-day signals.
-3. **Unsupervised ML Anomaly Detection (`src/anomaly_detector.py`)**: Runs a Scikit-Learn **Isolation Forest** model with calibrated threshold sensitivity configurable from the Settings console.
-4. **Evidence-Grounded Explainability (`analyze_threats`)**: Connects every flagged anomaly to actual decision scores, batch percentile rank, matched message tokens, HTTP status codes, and source IP burst counts—explicitly separating **Observed Evidence** from **Possible Causes (Hypotheses)**.
-5. **Incident Correlation (`src/incident_correlator.py`)**: Groups related anomalies into time-windowed incidents by source IP or distributed threat burst without merging unrelated log events.
-6. **Qualified Recommendations & Analyst Workflow (`pages/Threats.py`)**: Presents human-verified investigation steps without executing destructive automatic actions.
-7. **On-Demand Compliance Reporting (`src/report_generator.py`)**: Exports batch-scoped or global PDF, Excel, CSV, and JSON reports including executive metrics, incidents, evidence, and model limitations.
-""")
-st.markdown("</div>", unsafe_allow_html=True)
+# 4. Capabilities, Stack & Limitations
+c_cap, c_stack, c_lim = st.columns(3)
 
-# 5. Technical Stack & Limitations
-st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-st.subheader("📊 System Specifications & Known Limitations")
+with c_cap:
+    with st.container(border=True):
+        st.markdown("<div class='ls-section-title'>Core Capabilities</div>", unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div style="font-size:0.82rem; color:#475569; line-height:1.6;">
+            • Multi-format log parsing &amp; schema validation<br>
+            • Configurable threshold sensitivity<br>
+            • Evidence vs. hypothesis separation<br>
+            • Time-window incident correlation<br>
+            • Role-based access &amp; audit logging<br>
+            • On-demand PDF, Excel, CSV, JSON exports
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-col_s1, col_s2 = st.columns(2)
-with col_s1:
-    st.markdown("""
-    **Core Stack**
-    - **UI & Visualizations**: Streamlit & Plotly Express
-    - **ML Stack**: Scikit-Learn (`IsolationForest`, `TfidfVectorizer`, `TruncatedSVD`)
-    - **Persistence**: SQLite3 with RBAC & Operator Audit Trail
-    - **Exports**: ReportLab (PDF), OpenPyXL (Excel), CSV, JSON
-    """)
-with col_s2:
-    st.markdown("""
-    **Prototype Scope & Limitations**
-    - Unsupervised anomaly scores measure statistical isolation, not calibrated ground-truth probability.
-    - Threat categories and root-cause hypotheses require human analyst confirmation.
-    - Email notifications (`logs/simulated_emails.log`) and live endpoint feeds are simulated for Stage 2 demonstration.
-    """)
-st.markdown("</div>", unsafe_allow_html=True)
+with c_stack:
+    with st.container(border=True):
+        st.markdown("<div class='ls-section-title'>Technology Stack</div>", unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div style="font-size:0.82rem; color:#475569; line-height:1.6;">
+            • <b>Interface:</b> Streamlit &amp; Plotly<br>
+            • <b>ML Pipeline:</b> Scikit-Learn (IsolationForest, TF-IDF, TruncatedSVD)<br>
+            • <b>Data Processing:</b> Pandas &amp; NumPy<br>
+            • <b>Storage:</b> SQLite3<br>
+            • <b>Reporting:</b> ReportLab &amp; OpenPyXL
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+with c_lim:
+    with st.container(border=True):
+        st.markdown("<div class='ls-section-title'>Prototype Limitations</div>", unsafe_allow_html=True)
+        st.markdown(
+            """
+            <div style="font-size:0.82rem; color:#475569; line-height:1.6;">
+            • Baseline model is trained on synthetic multi-format logs rather than a production log lake.<br>
+            • Signal Strength reflects relative isolation margin, not calibrated probability.<br>
+            • Live Monitor and email alerts are simulated.<br>
+            • No automatic remediation is executed without analyst confirmation.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )

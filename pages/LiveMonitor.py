@@ -4,26 +4,16 @@ import pandas as pd
 import streamlit as st
 
 from src.alert_system import AlertSystem
-from src.authentication import (
-    enforce_permission,
-    init_auth_state,
-    load_custom_css,
-    render_sidebar,
-)
 from src.database import get_setting, log_action
 from src.realtime_monitor import RealTimeMonitor
+from src.ui_shell import init_page, render_severity_badge
 
-# 1. Enforce Authentication
-init_auth_state()
-if not st.session_state.authenticated:
-    st.switch_page("app.py")
-    st.stop()
-
-enforce_permission(["Admin", "Security Analyst"])
-
-# 2. Load Custom CSS & Sidebar
-load_custom_css()
-render_sidebar()
+# 1. Shared Shell (Admin / Security Analyst)
+init_page(
+    title="Live Monitor",
+    subtitle="Simulated multi-source log stream evaluated in real time through the Isolation Forest pipeline.",
+    required_roles=["Admin", "Security Analyst"],
+)
 
 if "monitoring" not in st.session_state:
     st.session_state.monitoring = False
@@ -32,112 +22,86 @@ if "live_alerts" not in st.session_state:
 if "log_console_history" not in st.session_state:
     st.session_state.log_console_history = []
 
-# 3. Header
-st.markdown("<h1 class='cyber-title'>🔥 LIVE STREAM SIMULATOR</h1>", unsafe_allow_html=True)
-st.markdown(
-    "<p class='cyber-subtitle'>Simulated multi-source log stream evaluated in real time through the trained Isolation Forest pipeline.</p>",
-    unsafe_allow_html=True,
-)
-
-# 4. Configuration Card
-st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-st.subheader("⚙️ Simulated Feed Configuration")
-
-col_c1, col_c2, col_c3 = st.columns(3)
-with col_c1:
-    log_source = st.selectbox(
-        "Select Log Stream Source:",
-        options=["Apache Logs", "Nginx Logs", "Windows Event Logs", "Linux Syslogs"],
-    )
-with col_c2:
-    refresh_rate = st.slider("Ingestion Interval (s)", min_value=0.5, max_value=4.0, value=1.0, step=0.5)
-with col_c3:
-    anomaly_rate = st.slider("Simulated Anomaly Ratio (%)", min_value=1.0, max_value=30.0, value=10.0, step=1.0) / 100.0
-
 active_threshold = float(get_setting("detection_threshold", "0.08"))
-st.caption(f"Active Isolation Forest sensitivity threshold: `{active_threshold:.2f}` | Note: Log stream is simulated for demonstration.")
 
-col_btn_start, col_btn_clear = st.columns([3, 1])
-with col_btn_start:
-    if st.session_state.monitoring:
-        if st.button("🔴 HALT FEED MONITORING", use_container_width=True):
-            st.session_state.monitoring = False
-            log_action(st.session_state.username, "STOP_LIVE_MONITOR", f"Halted live monitoring stream for {log_source}.")
+# 2. Stream Controls
+with st.container(border=True):
+    st.markdown("<div class='ls-section-title'>Simulated Stream Configuration</div>", unsafe_allow_html=True)
+    col_c1, col_c2, col_c3 = st.columns(3)
+    with col_c1:
+        log_source = st.selectbox(
+            "Log Stream Source",
+            options=["Apache Logs", "Nginx Logs", "Windows Event Logs", "Linux Syslogs"],
+        )
+    with col_c2:
+        refresh_rate = st.slider("Interval (seconds)", min_value=0.5, max_value=4.0, value=1.0, step=0.5)
+    with col_c3:
+        anomaly_rate = st.slider("Simulated Anomaly Ratio (%)", min_value=1.0, max_value=30.0, value=10.0, step=1.0) / 100.0
+
+    st.caption(f"Active threshold: {active_threshold:.2f} · Stream entries are simulated for demonstration.")
+
+    col_btn_start, col_btn_clear = st.columns([3, 1])
+    with col_btn_start:
+        if st.session_state.monitoring:
+            if st.button("Stop Stream", type="primary", use_container_width=True):
+                st.session_state.monitoring = False
+                log_action(st.session_state.username, "STOP_LIVE_MONITOR", f"Halted live monitoring stream for {log_source}.")
+                st.rerun()
+        else:
+            if st.button("Start Stream", type="primary", use_container_width=True):
+                st.session_state.monitoring = True
+                log_action(st.session_state.username, "START_LIVE_MONITOR", f"Started live monitoring stream for {log_source}.")
+                st.rerun()
+    with col_btn_clear:
+        if st.button("Clear Buffer", use_container_width=True):
+            st.session_state.live_alerts = []
+            st.session_state.log_console_history = []
             st.rerun()
-    else:
-        if st.button("🟢 INITIATE LIVE MONITORING", use_container_width=True):
-            st.session_state.monitoring = True
-            log_action(st.session_state.username, "START_LIVE_MONITOR", f"Started live monitoring stream for {log_source}.")
-            st.rerun()
 
-with col_btn_clear:
-    if st.button("🧹 Clear Streams", use_container_width=True):
-        st.session_state.live_alerts = []
-        st.session_state.log_console_history = []
-        st.success("Buffer cleared.")
-        time.sleep(0.3)
-        st.rerun()
-
-st.markdown("</div>", unsafe_allow_html=True)
-
-# 5. Live Terminal & Active Alerts
-col_term, col_active_alerts = st.columns([5, 4])
+# 3. Live Console & Flagged Alerts
+col_term, col_active_alerts = st.columns([1.35, 1.0])
 
 with col_term:
-    st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-    st.subheader("📟 Simulated Endpoint Log Stream")
+    with st.container(border=True):
+        st.markdown("<div class='ls-section-title'>Simulated Log Stream</div>", unsafe_allow_html=True)
+        rows_html = []
+        for item in reversed(st.session_state.log_console_history):
+            raw_esc = html.escape(item["raw_log"])
+            if item.get("is_anomaly"):
+                rows_html.append(f"<div class='ls-console-row flagged'>[FLAGGED] {raw_esc}</div>")
+            else:
+                rows_html.append(f"<div class='ls-console-row normal'>[NORMAL] {raw_esc}</div>")
 
-    console_lines = []
-    for item in reversed(st.session_state.log_console_history):
-        raw_esc = html.escape(item["raw_log"])
-        if item.get("is_anomaly"):
-            console_lines.append(
-                f"<div style='border-left:3px solid #dc2626; padding:3px 8px; margin-bottom:5px; "
-                f"background:rgba(239,68,68,0.08); font-family:monospace; font-size:0.84rem; font-weight:bold;'>"
-                f"[FLAGGED] {raw_esc}</div>"
-            )
-        else:
-            console_lines.append(
-                f"<div style='border-left:3px solid #10b981; padding:3px 8px; margin-bottom:5px; "
-                f"font-family:monospace; font-size:0.84rem;'>"
-                f"[NORMAL] {raw_esc}</div>"
-            )
-
-    console_html = "".join(console_lines) if console_lines else (
-        "<div style='font-family:monospace; font-size:0.85rem;'>"
-        "Stream idle. Click 'INITIATE LIVE MONITORING' to start simulated log evaluation..."
-        "</div>"
-    )
-    st.markdown(
-        f"<div class='cyber-console' style='height: 380px; overflow-y: auto;'>{console_html}</div>",
-        unsafe_allow_html=True,
-    )
-    st.markdown("</div>", unsafe_allow_html=True)
+        inner = "".join(rows_html) if rows_html else (
+            "<div style='color:#64748B;'>Stream idle. Click <b>Start Stream</b> to evaluate simulated logs.</div>"
+        )
+        st.markdown(f"<div class='ls-console'>{inner}</div>", unsafe_allow_html=True)
 
 with col_active_alerts:
-    st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-    st.subheader("🚨 Live Anomaly Ticker")
+    with st.container(border=True):
+        st.markdown("<div class='ls-section-title'>Recent Flagged Stream Events</div>", unsafe_allow_html=True)
+        if not st.session_state.live_alerts:
+            st.info("No anomalies flagged in the active stream buffer.")
+        else:
+            for t in reversed(st.session_state.live_alerts[-5:]):
+                sev_badge = render_severity_badge(t["severity"])
+                st.markdown(
+                    f"""
+                    <div class="ls-subtle-box">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                            <strong style="font-size:0.875rem; color:#111827;">{html.escape(t['threat_type'])}</strong>
+                            {sev_badge}
+                        </div>
+                        <div style="font-size:0.78rem; color:#475569;">
+                            Host: <code>{html.escape(t['ip_address'])}</code> · {html.escape(t['timestamp'])} · Signal: <b>{t['confidence']}%</b>
+                        </div>
+                        <div style="font-size:0.78rem; color:#111827; font-family:monospace; margin-top:4px;">{html.escape(t['message'])}</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
-    if not st.session_state.live_alerts:
-        st.info("No anomalies flagged in the active stream buffer.")
-    else:
-        for t in reversed(st.session_state.live_alerts[-5:]):
-            sev = t["severity"]
-            sev_hex = {"Critical": "#b91c1c", "High": "#c2410c", "Medium": "#854d0e", "Low": "#1d4ed8"}.get(sev, "#374151")
-            st.markdown(
-                f"""
-                <div style="background:rgba(239, 68, 68, 0.06); border-left: 4px solid {sev_hex}; border-radius: 4px; padding: 10px; margin-bottom: 10px;">
-                    <div style="font-weight: bold; color: #111827;">{html.escape(t['threat_type'])} <span style="color:{sev_hex}; font-size:0.8rem;">[{sev}]</span></div>
-                    <div style="font-size: 0.8rem; color: #4b5563;">Host: <code>{html.escape(t['ip_address'])}</code> | Time: {html.escape(t['timestamp'])} | Signal: <b>{t['confidence']}%</b></div>
-                    <div style="font-size: 0.8rem; color: #1f2937; font-family: monospace; margin-top:4px;">{html.escape(t['message'])}</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-
-    st.markdown("</div>", unsafe_allow_html=True)
-
-# 6. Loop step when active
+# 4. Execution Tick
 if st.session_state.monitoring:
     monitor = RealTimeMonitor()
     alerter = AlertSystem()

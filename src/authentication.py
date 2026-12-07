@@ -1,10 +1,16 @@
 import os
 import streamlit as st
-from src.database import log_action, verify_user
+import streamlit.components.v1 as components
+from src.database import get_setting, log_action, verify_user
+
+_LOGIN_COMPONENT_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "components", "login_portal")
+)
+_login_portal = components.declare_component("login_portal", path=_LOGIN_COMPONENT_DIR)
 
 
 def load_custom_css():
-    """Loads custom CSS style overrides into the Streamlit application."""
+    """Loads the light enterprise stylesheet into Streamlit."""
     css_path = os.path.join("assets", "css", "style.css")
     if os.path.exists(css_path):
         with open(css_path, "r", encoding="utf-8") as f:
@@ -20,6 +26,28 @@ def init_auth_state():
         st.session_state.username = None
     if "role" not in st.session_state:
         st.session_state.role = None
+    if "_login_last_submit_id" not in st.session_state:
+        st.session_state["_login_last_submit_id"] = None
+    if "_login_error_msg" not in st.session_state:
+        st.session_state["_login_error_msg"] = None
+
+
+def authenticate_credentials(username: str, password: str) -> tuple[bool, str | None]:
+    """Validates credentials against SQLite and populates session state on success."""
+    clean_user = (username or "").strip()
+    if not clean_user or not password:
+        return False, "Please enter both your username and password."
+
+    user = verify_user(clean_user, password)
+    if not user:
+        return False, "Authentication failed: invalid username or password."
+
+    st.session_state.authenticated = True
+    st.session_state.username = user["username"]
+    st.session_state.role = user["role"]
+    st.session_state["_login_error_msg"] = None
+    log_action(user["username"], "LOG_IN", f"User logged in with role '{user['role']}'")
+    return True, None
 
 
 def logout():
@@ -29,57 +57,71 @@ def logout():
     st.session_state.authenticated = False
     st.session_state.username = None
     st.session_state.role = None
+    st.session_state["_login_error_msg"] = None
+    st.session_state["_login_last_submit_id"] = None
     st.rerun()
 
 
 def login_screen():
-    """Renders the LogSentrix AI login console."""
-    load_custom_css()
-
-    st.markdown("<div class='animated-logo'>LOGSENTRIX AI</div>", unsafe_allow_html=True)
+    """Renders the full-screen 60/40 Three.js 3D split-screen login component."""
     st.markdown(
-        "<div style='text-align: center; color: #4b5563; margin-bottom: 2rem;'>"
-        "TRANSFORMING SYSTEM LOGS INTO ACTIONABLE INTELLIGENCE</div>",
+        """
+        <style>
+            [data-testid="stSidebar"],
+            [data-testid="stHeader"],
+            [data-testid="stToolbar"],
+            #MainMenu,
+            footer {
+                display: none !important;
+            }
+            html, body, .stApp {
+                margin: 0 !important;
+                padding: 0 !important;
+                background-color: #FAFAF7 !important;
+                overflow-x: hidden !important;
+            }
+            .block-container,
+            [data-testid="stMainBlockContainer"],
+            section.main > div {
+                padding: 0 !important;
+                margin: 0 !important;
+                max-width: 100vw !important;
+                width: 100vw !important;
+            }
+            [data-testid="stVerticalBlock"] {
+                gap: 0 !important;
+            }
+            iframe[title*="login_portal"],
+            div[data-testid="stCustomComponentV1"] iframe {
+                width: 100vw !important;
+                min-height: 100vh !important;
+                display: block !important;
+                border: none !important;
+            }
+        </style>
+        """,
         unsafe_allow_html=True,
     )
 
-    _, col2, _ = st.columns([1, 2, 1])
+    result = _login_portal(
+        error_message=st.session_state.get("_login_error_msg"),
+        last_submit_id=st.session_state.get("_login_last_submit_id"),
+        key="logsentrix_login_portal",
+    )
 
-    with col2:
-        st.markdown("<div class='cyber-card'>", unsafe_allow_html=True)
-        st.subheader("🔑 Security Console Login")
-
-        username = st.text_input("Username", placeholder="Enter username...")
-        password = st.text_input("Password", type="password", placeholder="Enter password...")
-
-        if st.button("Authenticate", use_container_width=True):
-            if not username or not password:
-                st.error("Please fill in both fields.")
+    if isinstance(result, dict):
+        submit_id = result.get("submit_id")
+        if submit_id and submit_id != st.session_state.get("_login_last_submit_id"):
+            st.session_state["_login_last_submit_id"] = submit_id
+            ok, err_msg = authenticate_credentials(
+                result.get("username", ""),
+                result.get("password", ""),
+            )
+            if ok:
+                st.rerun()
             else:
-                user = verify_user(username, password)
-                if user:
-                    st.session_state.authenticated = True
-                    st.session_state.username = user["username"]
-                    st.session_state.role = user["role"]
-                    log_action(user["username"], "LOG_IN", f"User logged in with role '{user['role']}'")
-                    st.success(f"Authenticated as {user['role']}!")
-                    st.rerun()
-                else:
-                    st.error("Access Denied: Invalid username or password.")
-
-        st.markdown("</div>", unsafe_allow_html=True)
-
-        st.markdown(
-            """
-            <div style='font-size: 0.85rem; text-align: center; color: #4b5563; margin-top: 1.2rem;'>
-                Demo Prototype Accounts:<br>
-                • Admin: <code>admin</code> / <code>admin123</code><br>
-                • Analyst: <code>analyst</code> / <code>analyst123</code><br>
-                • Viewer: <code>viewer</code> / <code>viewer123</code>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+                st.session_state["_login_error_msg"] = err_msg
+                st.rerun()
 
 
 def has_role(required_roles):
@@ -94,37 +136,26 @@ def has_role(required_roles):
 def enforce_permission(required_roles):
     """Enforces that the user has specific roles. Displays alert and halts page execution if not."""
     if not has_role(required_roles):
-        st.error("🚫 Access Denied: You do not have permissions to perform this action.")
+        st.error("Access Denied: Your role does not have permission to access this view.")
         st.stop()
 
 
 def render_sidebar():
-    """Renders the sidebar navigation branding, operator details, and terminate session button."""
+    """Fallback sidebar renderer when a page is executed directly without app.py navigation."""
+    threshold = get_setting("detection_threshold", "0.08")
     with st.sidebar:
         st.markdown(
-            """
-            <div class="cyber-card" style="padding: 12px; text-align: center; border-left: 4px solid #6366f1;">
-                <h3 style="margin: 0; color: #111827; font-family: 'Share Tech Mono';">🛡️ LOGSENTRIX AI</h3>
-                <span style="font-size: 0.78rem; color: #4b5563;">ANOMALY INTELLIGENCE CONSOLE</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        st.sidebar.markdown("---")
-
-        st.markdown(
             f"""
-            <div class="cyber-card" style="margin-bottom: 16px; padding: 12px;">
-                <div style="font-size: 0.8rem; color: #4b5563;">Active Operator:</div>
-                <div style="font-weight: bold; color: #4f46e5; font-size: 1.05rem;">@{st.session_state.username}</div>
-                <div style="font-size: 0.75rem; background: rgba(99, 102, 241, 0.12); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 4px; padding: 2px 8px; display: inline-block; margin-top: 6px; color: #4338ca;">
-                    {st.session_state.role}
-                </div>
+            <div style="padding: 4px 4px 10px 4px; border-bottom: 1px solid #E2E8F0; margin-bottom: 10px;">
+                <div style="font-size:0.95rem; font-weight:700; color:#111827;">LogSentrix AI</div>
+                <div style="font-size:0.72rem; color:#64748B;">Log Intelligence Platform</div>
+            </div>
+            <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:8px 10px; margin-bottom:10px; font-size:0.78rem; color:#475569;">
+                <strong style="color:#111827;">@{st.session_state.username}</strong><br>
+                Role: {st.session_state.role} &middot; Threshold: {threshold}
             </div>
             """,
             unsafe_allow_html=True,
         )
-
-        if st.sidebar.button("🔐 Terminate Session", use_container_width=True):
+        if st.button("Sign out", key="fallback_signout_btn", use_container_width=True):
             logout()
