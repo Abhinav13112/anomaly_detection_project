@@ -1,144 +1,136 @@
 import re
 from datetime import datetime
-from src.database import get_kpis, get_threats, get_analyses_history
+from src.database import get_analyses_history, get_kpis, get_threats
+from src.incident_correlator import correlate_incidents
+
+IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+
 
 class SecurityChatbot:
+    """Offline rule- and database-backed security investigation assistant."""
+
     def __init__(self):
         pass
 
-    def get_response(self, query):
-        """Processes user queries and returns HTML/Markdown formatted responses."""
+    def get_response(self, query: str) -> str:
+        """Answers operator queries using live SQLite findings, correlated incidents, and SIEM references."""
         q_lower = query.lower().strip()
-        
-        # 1. Today's Threat Summary
-        if any(w in q_lower for w in ["summary", "today", "status", "overview"]):
-            kpis = get_kpis()
-            history = get_analyses_history(limit=5)
-            
-            recent_files = ", ".join([h["filename"] for h in history]) if history else "No uploads yet"
-            
-            response = f"""
-            ### 📊 LogSentrix System Summary ({datetime.now().strftime("%Y-%m-%d")})
-            
-            The current system security status is summarized below:
-            - **Total Logs Processed**: {kpis['total_logs']:,}
-            - **Anomalies Detected**: {kpis['total_anomalies']}
-            - **Open Unresolved Threat Alerts**: {kpis['open_threats']}
-            - **Infrastructure Risk Score**: `{kpis['avg_risk']}/100` (Low &lt; 20, Med &lt; 50, High &lt; 80, Critical &ge; 80)
-            - **Mean Model Confidence**: `{kpis['avg_confidence']}%`
-            - **Recent Uploaded Batches**: *{recent_files}*
-            
-            {"🔴 **Alert:** There are active unresolved threats! Please review the **Threat Detection Page**." if kpis['open_threats'] > 0 else "🟢 **Status:** All clear! No active open threats."}
-            """
-            return response
-            
-        # 2. Show Critical Threats
-        elif any(w in q_lower for w in ["critical", "high threat", "show threat", "list threat"]):
-            threats = get_threats(limit=10)
-            critical_threats = [t for t in threats if t["severity"] in ["Critical", "High"]]
-            
-            if not critical_threats:
-                return "🟢 **No active Critical or High severity threats found in the database.**"
-            
-            resp = "### 🚨 Active Critical & High Severity Threats\n\n"
-            for t in critical_threats[:5]:
-                resp += f"- **[{t['severity']}] {t['threat_type']}** from IP `{t['ip_address']}`\n"
-                resp += f"  - Message: `{t['message']}`\n"
-                resp += f"  - Confidence: `{t['confidence']}%` | Time: `{t['timestamp']}`\n"
-                resp += f"  - Remediation Action: *{t['remediation'].replace('✔ ', '')[:100]}...*\n\n"
+
+        # 1. Specific IP lookup in recorded threats
+        ip_match = IPV4_RE.search(query)
+        if ip_match:
+            target_ip = ip_match.group(0)
+            threats = [dict(t) for t in get_threats(limit=500)]
+            ip_threats = [t for t in threats if t.get("ip_address") == target_ip]
+            if not ip_threats:
+                return f"ℹ️ No anomalies recorded in the database for IP `{target_ip}`."
+            incidents = correlate_incidents(ip_threats)
+            resp = f"### 🔍 Investigation Summary for `{target_ip}`\n\n"
+            resp += f"- **Flagged Anomalies:** {len(ip_threats)}\n"
+            resp += f"- **Correlated Incidents:** {len(incidents)}\n\n"
+            for t in ip_threats[:5]:
+                resp += (
+                    f"- **[{t['severity']}] {t['threat_type']}** at `{t['timestamp']}` "
+                    f"(Status `{t['status_code']}`, Signal `{t['confidence']}%`)\n"
+                    f"  - Log: `{t['message']}`\n"
+                    f"  - Evidence: {t.get('xai_explanations') or 'N/A'}\n"
+                )
             return resp
 
-        # 3. Explain Isolation Forest Anomaly Detection (Explainable AI)
-        elif any(w in q_lower for w in ["why was this anomaly", "explain log", "how does it detect", "isolation forest", "xai", "why detected"]):
-            return """
-            ### 🧠 Explainable AI (XAI) & Model Logic
-            
-            LogSentrix AI uses a hybrid model comprising **Machine Learning** and **Heuristic Security Rules**:
-            
-            1. **ML Layer (Isolation Forest)**: 
-               - The model extracts numerical features from log messages using a **TF-IDF vectorizer** (Term Frequency-Inverse Document Frequency) which converts the text keywords into spatial coordinates.
-               - It encodes the **HTTP status codes** into numerical vectors using **One-Hot Encoding**.
-               - The **Isolation Forest** algorithm isolate anomalous logs by recursively partitioning data points. Logs that require fewer splits to isolate are statistically flagged as anomalies.
-            
-            2. **Signature Classifier Layer**:
-               - When the model flags an anomaly, the Signature Classifier runs regex-matching to identify specific threat signatures like SQL keywords (`SELECT`, `UNION`), brute force patterns (401 status code with repeated IPs), or privilege escalations (user invoking `/etc/shadow` or root access).
-               
-            3. **Confidence Scoring**:
-               - Confidence is derived from the *anomaly score* (how far deep the sample is in the forest). A sample isolated very close to the root tree gets a higher confidence rating.
-            """
+        # 2. Incident summary
+        if any(w in q_lower for w in ["incident", "correlat", "group", "timeline"]):
+            threats = [dict(t) for t in get_threats(limit=300)]
+            if not threats:
+                return "🟢 No anomalies or correlated incidents are currently recorded."
+            incidents = correlate_incidents(threats)
+            resp = f"### 🧩 Correlated Security Incidents ({len(incidents)} total)\n\n"
+            for inc in incidents[:5]:
+                resp += (
+                    f"- **{inc['incident_id']} [{inc['severity']}] {inc['title']}**\n"
+                    f"  - Window: `{inc['start_time']}` → `{inc['end_time']}` ({inc['duration_str']})\n"
+                    f"  - Basis: {inc['correlation_reason']}\n"
+                )
+            return resp
 
-        # 4. Explain SQL Injection
-        elif "sql" in q_lower:
-            return """
-            ### 🛡 SQL Injection (SQLi) Overview
-            
-            **What it is:**  
-            SQL Injection is a web vulnerability where an attacker injects malicious SQL statements into input fields to control database queries, bypass authorization, or retrieve confidential database records.
-            
-            **Detection Indicators:**  
-            - Presence of database keywords: `UNION`, `SELECT`, `OR 1=1`, `INSERT`, `DROP TABLE`.
-            - Special characters like quotes (`'`), double-dashes (`--`), or semicolons.
-            
-            **How to Fix (Remediation):**  
-            1. Use **Parameterized Queries** (Prepared Statements) for all database operations.
-            2. Implement strict input validation (allow-lists).
-            3. Deploy a Web Application Firewall (WAF) to filter incoming payloads.
-            4. Restrict database permissions (least privilege principle).
-            """
+        # 3. System / Today's Summary
+        if any(w in q_lower for w in ["summary", "today", "status", "overview", "latest"]):
+            kpis = get_kpis()
+            history = get_analyses_history(limit=5)
+            recent_files = ", ".join([h["filename"] for h in history]) if history else "No batch uploads yet"
+            anom_rate = round((kpis["total_anomalies"] / kpis["total_logs"]) * 100, 2) if kpis["total_logs"] > 0 else 0.0
 
-        # 5. Explain Brute Force
-        elif any(w in q_lower for w in ["brute force", "failed login", "password"]):
-            return """
-            ### 🛡 Brute Force Attacks
-            
-            **What it is:**  
-            Brute force involves automated attempts to guess passwords, credentials, or encryption keys by trial-and-error to gain unauthorized account access.
-            
-            **Detection Indicators:**  
-            - Frequent status code `401 Unauthorized` responses.
-            - Multiple log messages stating `failed login attempt` from a single source IP in rapid succession.
-            
-            **How to Fix (Remediation):**  
-            1. Block the source IP at the firewall / load balancer.
-            2. Set account lockout policies (e.g., lock user after 5 failed attempts).
-            3. Enforce **Multi-Factor Authentication (MFA)**.
-            4. Implement login rate limiting (e.g. max 3 requests per minute per IP).
-            """
+            return f"""### 📊 LogSentrix System Summary ({datetime.now().strftime("%Y-%m-%d")})
 
-        # 6. Explain DDoS
-        elif any(w in q_lower for w in ["ddos", "dos", "timeout", "resource"]):
-            return """
-            ### 🛡 DDoS & Resource Exhaustion
-            
-            **What it is:**  
-            Distributed Denial of Service (DDoS) attempts to disrupt network services by overwhelming systems with requests from multiple coordinated sources, causing resource exhaustion (CPU, Memory, Bandwidth).
-            
-            **Detection Indicators:**  
-            - Spikes in response status codes like `503 Service Unavailable` or `504 Gateway Timeout`.
-            - Messages referencing `Memory limit exceeded` or connection timeouts.
-            
-            **How to Fix (Remediation):**  
-            1. Use a DDoS protection proxy (e.g. Cloudflare, AWS Shield).
-            2. Configure rate limiting and request throttling.
-            3. Implement scale-out groups (auto-scaling) to handle load.
-            4. Identify and drop packet patterns using firewall rules.
-            """
+- **Total Logs Processed (Batch Runs):** {kpis['total_logs']:,}
+- **Anomalies Flagged:** {kpis['total_anomalies']} ({anom_rate}% of batch logs)
+- **Open Unresolved Alerts:** {kpis['open_threats']}
+- **Mean Risk Index:** `{kpis['avg_risk']}/100`
+- **Mean Signal Strength:** `{kpis['avg_confidence']}%`
+- **Recent Uploaded Batches:** *{recent_files}*
 
-        # 7. Unrecognized query / Welcome
-        else:
-            return """
-            ### 🤖 LogSentrix Security Assistant
-            
-            Welcome to the LogSentrix AI assistant. I can help analyze threat metrics, explain detection logic, and suggest security remediation actions.
-            
-            **Try asking me:**
-            - *Give today's summary* (Calculates KPIs and list active counts)
-            - *Show critical threats* (Lists recent critical alerts in the DB)
-            - *Why was this anomaly detected?* (Explains Explainable AI (XAI) and Isolation Forest math)
-            - *What is SQL Injection and how to fix it?*
-            - *Explain Brute Force Attacks*
-            - *How do I remediate a DDoS event?*
-            """
-            
-# Instantiate global instance
+{"🔴 **Action Needed:** Open alerts remain in the Threat Detection queue." if kpis['open_threats'] > 0 else "🟢 **Status:** No unresolved open alerts."}
+"""
+
+        # 4. Show Critical / High Threats
+        if any(w in q_lower for w in ["critical", "high threat", "show threat", "list threat"]):
+            threats = [dict(t) for t in get_threats(limit=50)]
+            critical_threats = [t for t in threats if t["severity"] in ("Critical", "High")]
+            if not critical_threats:
+                return "🟢 **No Critical or High severity threats found in the database.**"
+
+            resp = "### 🚨 Recent Critical & High Severity Threats\n\n"
+            for t in critical_threats[:5]:
+                resp += f"- **[{t['severity']}] {t['threat_type']}** from `{t['ip_address']}` (`{t['timestamp']}`)\n"
+                resp += f"  - Message: `{t['message']}`\n"
+                resp += f"  - Evidence: {t.get('xai_explanations') or 'N/A'}\n\n"
+            return resp
+
+        # 5. Explainable AI & Model Logic
+        if any(w in q_lower for w in ["why was this anomaly", "explain", "how does it detect", "isolation forest", "xai", "why detected"]):
+            return """### 🧠 Explainable AI (XAI) & Detection Logic
+
+LogSentrix AI uses an **unsupervised Isolation Forest** paired with **evidence extraction**:
+
+1. **Feature Engineering (`FeatureExtractor`)**:
+   - Extracts TF-IDF + TruncatedSVD (LSA) semantic components from log messages.
+   - Computes HTTP status class indicators (`4xx`, `401/403`, `5xx`), structural character density, message length, lexical security/fault signal density, and normalized hour of day.
+2. **Anomaly Scoring (`IsolationForest`)**:
+   - Measures path depth to isolate each record; records with negative `decision_function` scores below the configured Settings threshold are flagged.
+3. **Evidence & Hypotheses (`AnomalyDetector`)**:
+   - Reports exact decision score, batch percentile rank, matched risk/TF-IDF tokens, status code, and source IP burst count—explicitly separating **Observed Evidence** from **Possible Causes (Hypotheses)**.
+"""
+
+        # 6. Domain Playbooks
+        if "sql" in q_lower:
+            return """### 🛡️ SQL Injection (SQLi) Investigation Playbook
+
+- **Signals:** `UNION`, `SELECT`, `OR 1=1`, `'1'='1`, `--`, `information_schema`, often paired with HTTP `500` or `400`.
+- **Recommended Checks:** Inspect WAF/reverse-proxy query strings, verify parameterized queries are used on the target endpoint, and audit DB query logs before blocking source IPs.
+"""
+
+        if any(w in q_lower for w in ["brute force", "failed login", "password", "auth"]):
+            return """### 🛡️ Brute Force & Credential Stuffing Playbook
+
+- **Signals:** Repeated `401 Unauthorized` responses, `Event ID 4625`, or SSH/PAM authentication failures from the same IP or distributed burst.
+- **Recommended Checks:** Correlate failed logins against successful logins for the targeted user, verify MFA/account lockout thresholds, and distinguish user typos/expired tokens from automated attacks.
+"""
+
+        if any(w in q_lower for w in ["ddos", "dos", "timeout", "resource", "memory", "oom"]):
+            return """### 🛡️ Resource Exhaustion & Timeout Playbook
+
+- **Signals:** Spikes in `502`/`503`/`504`, `Database connection timeout`, `memory limit exceeded`, or Linux OOM killer messages.
+- **Recommended Checks:** Inspect host CPU/RAM metrics, upstream database pool saturation, and per-IP request rates to separate traffic floods from backend failures.
+"""
+
+        return """### 🤖 LogSentrix Security Assistant (Offline)
+
+Ask me about your actual analyzed logs or detection logic:
+- *"Give today's summary"*
+- *"Show correlated incidents"*
+- *"Show critical threats"*
+- *"Investigate 45.33.32.156"* (query any IP address in your alerts)
+- *"Why was this anomaly detected?"*
+"""
+
+
 chatbot = SecurityChatbot()

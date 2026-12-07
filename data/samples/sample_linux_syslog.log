@@ -1,0 +1,8 @@
+Dec  7 10:10:01 prod-web-01 systemd[1]: Started User Manager for UID 1000
+Dec  7 10:10:15 prod-web-01 sshd[1243]: Accepted publickey for deploy from 192.168.1.10 port 49552
+Dec  7 10:10:30 prod-web-01 cron[845]: (root) CMD (/usr/local/bin/sys-cleanup.sh)
+Dec  7 10:11:05 prod-web-01 sshd[9011]: Failed password for invalid user admin from 91.189.91.15 port 44120
+Dec  7 10:11:12 prod-web-01 sshd[9012]: Failed password for invalid user admin from 91.189.91.15 port 44122
+Dec  7 10:11:45 prod-web-01 sudo[3201]: web : command not allowed ; USER=root ; COMMAND=/usr/bin/cat /etc/shadow
+Dec  7 10:12:20 prod-web-01 kernel: [ 5510.12] Out of memory: Killed process 8443 (mysqld) memory limit exceeded
+Dec  7 10:12:55 prod-web-01 systemd[1]: Finished Daily log rotation

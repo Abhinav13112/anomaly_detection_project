@@ -64,11 +64,18 @@ def init_db():
     )
     """)
     
-    # Migration: Add xai_explanations column if missing
-    try:
-        cursor.execute("ALTER TABLE detected_threats ADD COLUMN xai_explanations TEXT")
-    except sqlite3.OperationalError:
-        pass # column already exists
+    # Migration: Add xai_explanations and anomaly_score columns if missing
+    for alter_sql in [
+        "ALTER TABLE detected_threats ADD COLUMN xai_explanations TEXT",
+        "ALTER TABLE detected_threats ADD COLUMN anomaly_score REAL DEFAULT 0.0",
+        "ALTER TABLE analyses_history ADD COLUMN processing_ms REAL DEFAULT 0.0",
+        "ALTER TABLE analyses_history ADD COLUMN source_format TEXT DEFAULT 'CSV'",
+        "ALTER TABLE analyses_history ADD COLUMN skipped_rows INTEGER DEFAULT 0",
+    ]:
+        try:
+            cursor.execute(alter_sql)
+        except sqlite3.OperationalError:
+            pass  # column already exists
     
     # 4. Create Audit Logs Table
     cursor.execute("""
@@ -166,13 +173,34 @@ def get_audit_logs(limit=200):
     return rows
 
 # Analysis Run Tracking
-def add_analysis_run(filename, total_logs, anomalies_count, accuracy, risk_score):
+def add_analysis_run(
+    filename,
+    total_logs,
+    anomalies_count,
+    accuracy,
+    risk_score,
+    processing_ms=0.0,
+    source_format="Structured CSV",
+    skipped_rows=0,
+):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO analyses_history (filename, total_logs, anomalies_count, accuracy, risk_score)
-        VALUES (?, ?, ?, ?, ?)
-    """, (filename, total_logs, anomalies_count, accuracy, risk_score))
+        INSERT INTO analyses_history (
+            filename, total_logs, anomalies_count, accuracy, risk_score,
+            processing_ms, source_format, skipped_rows
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        filename,
+        total_logs,
+        anomalies_count,
+        round(float(accuracy), 2),
+        round(float(risk_score), 2),
+        round(float(processing_ms), 2),
+        source_format,
+        int(skipped_rows),
+    ))
     run_id = cursor.lastrowid
     conn.commit()
     conn.close()
@@ -181,19 +209,55 @@ def add_analysis_run(filename, total_logs, anomalies_count, accuracy, risk_score
 def get_analyses_history(limit=50):
     conn = get_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM analyses_history ORDER BY upload_time DESC LIMIT ?", (limit,))
+    cursor.execute("SELECT * FROM analyses_history ORDER BY id DESC LIMIT ?", (limit,))
     rows = cursor.fetchall()
     conn.close()
     return rows
 
+def get_analysis_by_id(analysis_id):
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM analyses_history WHERE id = ?", (analysis_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return row
+
 # Threat Management
-def add_threat(analysis_id, timestamp, ip_address, status_code, message, threat_type, severity, confidence, remediation, xai_explanations=None):
+def add_threat(
+    analysis_id,
+    timestamp,
+    ip_address,
+    status_code,
+    message,
+    threat_type,
+    severity,
+    confidence,
+    remediation,
+    xai_explanations=None,
+    anomaly_score=0.0,
+):
     conn = get_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        INSERT INTO detected_threats (analysis_id, timestamp, ip_address, status_code, message, threat_type, severity, confidence, remediation, xai_explanations, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open')
-    """, (analysis_id, timestamp, ip_address, status_code, message, threat_type, severity, confidence, remediation, xai_explanations))
+        INSERT INTO detected_threats (
+            analysis_id, timestamp, ip_address, status_code, message,
+            threat_type, severity, confidence, remediation, xai_explanations,
+            anomaly_score, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Open')
+    """, (
+        analysis_id,
+        timestamp,
+        ip_address,
+        status_code,
+        message,
+        threat_type,
+        severity,
+        confidence,
+        remediation,
+        xai_explanations,
+        float(anomaly_score),
+    ))
     threat_id = cursor.lastrowid
     conn.commit()
     conn.close()
@@ -203,44 +267,59 @@ def get_threats(analysis_id=None, limit=200):
     conn = get_connection()
     cursor = conn.cursor()
     if analysis_id is not None:
-        cursor.execute("SELECT * FROM detected_threats WHERE analysis_id = ? ORDER BY timestamp DESC LIMIT ?", (analysis_id, limit))
+        cursor.execute("SELECT * FROM detected_threats WHERE analysis_id = ? ORDER BY timestamp DESC, id DESC LIMIT ?", (analysis_id, limit))
     else:
         cursor.execute("SELECT * FROM detected_threats ORDER BY id DESC LIMIT ?", (limit,))
     rows = cursor.fetchall()
     conn.close()
     return rows
 
-def get_kpis():
+def get_kpis(analysis_id=None):
     conn = get_connection()
     cursor = conn.cursor()
-    
-    # Total historical logs analyzed
-    cursor.execute("SELECT SUM(total_logs) FROM analyses_history")
-    total_logs = cursor.fetchone()[0] or 0
-    
-    # Total anomalies detected
-    cursor.execute("SELECT COUNT(*) FROM detected_threats")
-    total_anomalies = cursor.fetchone()[0] or 0
-    
-    # Average threat risk score
-    cursor.execute("SELECT AVG(risk_score) FROM analyses_history")
-    avg_risk = cursor.fetchone()[0] or 0.0
-    
-    # Average model confidence on anomalies
-    cursor.execute("SELECT AVG(confidence) FROM detected_threats")
-    avg_confidence = cursor.fetchone()[0] or 95.0
-    
-    # Open anomalies remaining
-    cursor.execute("SELECT COUNT(*) FROM detected_threats WHERE status = 'Open'")
-    open_threats = cursor.fetchone()[0] or 0
-    
+
+    if analysis_id is not None:
+        cursor.execute("SELECT total_logs, risk_score, processing_ms FROM analyses_history WHERE id = ?", (analysis_id,))
+        run_row = cursor.fetchone()
+        total_logs = run_row["total_logs"] if run_row else 0
+        avg_risk = run_row["risk_score"] if run_row else 0.0
+        avg_processing_ms = run_row["processing_ms"] if run_row and "processing_ms" in run_row.keys() else 0.0
+
+        cursor.execute("SELECT COUNT(*) FROM detected_threats WHERE analysis_id = ?", (analysis_id,))
+        total_anomalies = cursor.fetchone()[0] or 0
+
+        cursor.execute("SELECT AVG(confidence) FROM detected_threats WHERE analysis_id = ?", (analysis_id,))
+        avg_confidence = cursor.fetchone()[0] or 0.0
+
+        cursor.execute("SELECT COUNT(*) FROM detected_threats WHERE analysis_id = ? AND status = 'Open'", (analysis_id,))
+        open_threats = cursor.fetchone()[0] or 0
+    else:
+        cursor.execute("SELECT SUM(total_logs) FROM analyses_history")
+        total_logs = cursor.fetchone()[0] or 0
+
+        cursor.execute("SELECT COUNT(*) FROM detected_threats")
+        total_anomalies = cursor.fetchone()[0] or 0
+
+        cursor.execute("SELECT AVG(risk_score) FROM analyses_history")
+        avg_risk = cursor.fetchone()[0] or 0.0
+
+        cursor.execute("SELECT AVG(processing_ms) FROM analyses_history WHERE processing_ms > 0")
+        avg_processing_ms = cursor.fetchone()[0] or 0.0
+
+        cursor.execute("SELECT AVG(confidence) FROM detected_threats")
+        avg_confidence = cursor.fetchone()[0] or 0.0
+
+        cursor.execute("SELECT COUNT(*) FROM detected_threats WHERE status = 'Open'")
+        open_threats = cursor.fetchone()[0] or 0
+
     conn.close()
     return {
         "total_logs": total_logs,
         "total_anomalies": total_anomalies,
-        "avg_risk": round(avg_risk, 2),
-        "avg_confidence": round(avg_confidence, 1),
-        "open_threats": open_threats
+        "avg_risk": round(float(avg_risk), 2),
+        "avg_confidence": round(float(avg_confidence), 1),
+        "open_threats": open_threats,
+        "avg_processing_ms": round(float(avg_processing_ms), 2),
     }
 
 def update_threat_status(threat_id, new_status, analyst_name):

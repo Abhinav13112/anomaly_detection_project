@@ -1,0 +1,14 @@
+192.168.1.10 - - [07/Dec/2026:10:00:01 +0000] "GET /index.html HTTP/1.1" 200 1420
+192.168.1.15 - - [07/Dec/2026:10:00:12 +0000] "GET /assets/css/style.css HTTP/1.1" 200 3210
+192.168.1.22 - - [07/Dec/2026:10:00:25 +0000] "POST /api/v1/login HTTP/1.1" 200 512
+192.168.1.30 - - [07/Dec/2026:10:00:40 +0000] "GET /dashboard HTTP/1.1" 200 2890
+203.0.113.45 - - [07/Dec/2026:10:01:02 +0000] "GET /admin/db?query=UNION%20SELECT%20username,password%20FROM%20users HTTP/1.1" 500 842
+203.0.113.45 - - [07/Dec/2026:10:01:15 +0000] "POST /search?q=1' OR 1=1-- HTTP/1.1" 500 910
+192.168.1.18 - - [07/Dec/2026:10:01:40 +0000] "GET /products HTTP/1.1" 200 1840
+198.51.100.12 - - [07/Dec/2026:10:02:01 +0000] "POST /login HTTP/1.1 - Multiple failed login attempts" 401 310
+198.51.100.12 - - [07/Dec/2026:10:02:10 +0000] "POST /login HTTP/1.1 - Multiple failed login attempts" 401 310
+198.51.100.12 - - [07/Dec/2026:10:02:18 +0000] "POST /login HTTP/1.1 - Multiple failed login attempts" 401 310
+185.220.101.4 - - [07/Dec/2026:10:03:05 +0000] "GET /.env HTTP/1.1 - Unauthorized access attempt" 403 245
+192.168.1.44 - - [07/Dec/2026:10:03:30 +0000] "GET /favicon.ico HTTP/1.1" 304 0
+104.21.45.9 - - [07/Dec/2026:10:04:12 +0000] "POST /payment HTTP/1.1 - Database connection timeout" 503 520
+192.168.1.50 - - [07/Dec/2026:10:04:45 +0000] "GET /api/v2/users/profile HTTP/1.1" 200 980
